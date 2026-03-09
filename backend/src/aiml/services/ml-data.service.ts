@@ -282,15 +282,24 @@ export class MLDataService {
       .sort(() => Math.random() - 0.5)
       .slice(0, numExamples);
     
-    for (let i = 0; i < trackIndices.length; i++) {
-      const queryIdx = trackIndices[i];
-      const queryTrackId = trackIds[queryIdx];
-      
-      // Get query track
-      const queryTrack = await this.database.track.findUnique({
-        where: { id: queryTrackId },
-        include: { audioFeatures: true }
-      });
+    const queryTrackIds = trackIndices.map(idx => trackIds[idx]);
+
+    // Fetch all query tracks in one batch to avoid N+1 queries
+    const queryTracks = await this.database.track.findMany({
+      where: {
+        id: { in: queryTrackIds }
+      },
+      include: {
+        audioFeatures: true
+      }
+    });
+
+    // Create a map for quick access
+    const queryTrackMap = new Map(queryTracks.map(t => [t.id, t]));
+
+    for (let i = 0; i < queryTrackIds.length; i++) {
+      const queryTrackId = queryTrackIds[i];
+      const queryTrack = queryTrackMap.get(queryTrackId);
       
       if (!queryTrack) continue;
       
@@ -298,7 +307,7 @@ export class MLDataService {
       
       // Get recommendations
       try {
-        const recommendations = await this.getSimilarTracks(queryTrack.id, 5);
+        const recommendations = await this.getSimilarTracks(queryTrack.id, 5, queryTrack);
         
         // Get the full track information for each recommendation
         const tracksInfo = await this.database.track.findMany({
@@ -365,9 +374,13 @@ export class MLDataService {
   /**
    * Get similar tracks to a specific track
    */
-  async getSimilarTracks(trackId: string, limit: number = 10): Promise<RecommendationResult[]> {
+  async getSimilarTracks(
+    trackId: string,
+    limit: number = 10,
+    preFetchedTrack?: Track & { audioFeatures: TrackFeatures | null }
+  ): Promise<RecommendationResult[]> {
     // Get target track with audio features
-    const targetTrack = await this.database.track.findUnique({
+    const targetTrack = preFetchedTrack || await this.database.track.findUnique({
       where: { id: trackId },
       include: { audioFeatures: true }
     });
